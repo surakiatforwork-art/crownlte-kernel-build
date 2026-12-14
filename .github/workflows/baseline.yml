@@ -14,7 +14,9 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison flex libssl-dev libelf-dev gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi libncurses-dev cpio lz4
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi libncurses-dev cpio lz4 dwarves
+          command -v pahole
+          pahole --version
           df -h
       - name: Fetch pinned upstream source
         run: |
