@@ -39,6 +39,24 @@ jobs:
           cd kernel
           bash ../ksu-setup.sh "$KSU_REV"
           test "$(git -C KernelSU-Next rev-parse HEAD)" = "$KSU_REV"
+      - name: Use upstream non-GKI fallback for optional mount feature
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("kernel/KernelSU-Next/kernel/Makefile")
+          s = p.read_text()
+          start = s.index("ccflags-y += -DKSU_UMOUNT")
+          end = s.index('ifneq ($(shell grep -q "atomic_t filter_count;"', start)
+          p.write_text(s[:start] + "# Optional per-app mount feature omitted in this compatibility build.\n" + s[end:])
+          p = Path("kernel/KernelSU-Next/kernel/core_hook.c")
+          s = p.read_text()
+          old = "// TODO: umount for non GKI kernel\n\treturn -ENOSYS;"
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, "// Non-GKI fallback: release the path and report unsupported.\n\tpath_put(path);\n\treturn -ENOSYS;"))
+          PY
+          mkdir -p artifacts
+          git -C kernel/KernelSU-Next diff -- kernel/Makefile kernel/core_hook.c > artifacts/compatibility.diff
+          git -C kernel/KernelSU-Next diff --check
       - name: Build experimental crownlte kernel
         shell: bash
         run: |
@@ -61,7 +79,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: crownlte-ksun-v1.1.1-experimental
+          name: crownlte-ksun-v1.1.1-no-optional-umount-experimental
           path: artifacts/
           if-no-files-found: warn
           retention-days: 7
