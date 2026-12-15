@@ -28,8 +28,25 @@ jobs:
           test "$(git -C kernel rev-parse HEAD)" = "$SOURCE_REV"
       - name: Fetch Android Clang
         run: |
-          mkdir clang
-          curl --fail --retry 3 -LsS "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/$CLANG_REV/clang-r596125.tar.gz" | tar -xz -C clang
+          set -euo pipefail
+          mkdir -p clang
+          url="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/$CLANG_REV/clang-r596125.tar.gz"
+          archive="$RUNNER_TEMP/clang-r596125.tar.gz"
+          trap 'rm -f "$archive" "$archive.part"' EXIT
+          for attempt in 1 2 3 4; do
+            echo "Toolchain download attempt $attempt/4"
+            rm -f "$archive.part"
+            if curl --fail --location --show-error --silent --connect-timeout 30 --max-time 1200 --output "$archive.part" "$url" && gzip -t "$archive.part"; then
+              mv "$archive.part" "$archive"
+              break
+            fi
+            echo "::warning::Toolchain download incomplete or corrupt"
+            sleep $((attempt * 10))
+          done
+          test -s "$archive" || { echo "::error::Unable to download a complete Clang archive"; exit 1; }
+          tar -xzf "$archive" -C clang
+          test -x clang/bin/clang
+          rm -f "$archive"
           echo "$PWD/clang/bin" >> "$GITHUB_PATH"
           clang/bin/clang --version
           df -h
