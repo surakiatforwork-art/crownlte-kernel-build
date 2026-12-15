@@ -1,0 +1,67 @@
+name: Crownlte KernelSU-Next v1.1.1 experimental build
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compatibility:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      SOURCE_REV: 401189fdfc65359ded5f1271e89974e22643222b
+      CLANG_REV: 29182889399818f97baa65ea238c80e8117981eb
+      KSU_REV: 0d6bdc6364cbfc73517dcfdf7ab23b0ba8045553
+    steps:
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi libncurses-dev cpio lz4 dwarves
+          command -v pahole
+          pahole --version
+          df -h
+      - name: Fetch pinned upstream source
+        run: |
+          git init kernel
+          git -C kernel remote add origin https://github.com/ExyHyperBrick/android_kernel_samsung_exynos9810.git
+          git -C kernel fetch --depth=1 origin "$SOURCE_REV"
+          git -C kernel checkout --detach FETCH_HEAD
+          test "$(git -C kernel rev-parse HEAD)" = "$SOURCE_REV"
+      - name: Fetch Android Clang
+        run: |
+          mkdir clang
+          curl --fail --retry 3 -LsS "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/$CLANG_REV/clang-r596125.tar.gz" | tar -xz -C clang
+          echo "$PWD/clang/bin" >> "$GITHUB_PATH"
+          clang/bin/clang --version
+          df -h
+      - name: Integrate upstream KernelSU-Next v1.1.1
+        run: |
+          curl --fail --retry 3 -LsS "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/$KSU_REV/kernel/setup.sh" -o ksu-setup.sh
+          cd kernel
+          bash ../ksu-setup.sh "$KSU_REV"
+          test "$(git -C KernelSU-Next rev-parse HEAD)" = "$KSU_REV"
+      - name: Build experimental crownlte kernel
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p output artifacts
+          args=(O="$PWD/output" ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- SAMSUNG_BOOT_PAGESIZE=2048)
+          make -C kernel "${args[@]}" exynos9810-crownlte_defconfig 2>&1 | tee artifacts/config.log
+          kernel/scripts/config --file output/.config --enable KSU
+          make -C kernel "${args[@]}" olddefconfig 2>&1 | tee -a artifacts/config.log
+          cp output/.config artifacts/kernel.config
+          grep -qx 'CONFIG_KSU=y' output/.config
+          grep -qx 'CONFIG_KPROBES=y' output/.config
+          grep -qx 'CONFIG_SECURITY_SELINUX=y' output/.config
+          grep -qx 'CONFIG_OVERLAY_FS=y' output/.config
+          printf '%s\n' "$SOURCE_REV" "$CLANG_REV" "$KSU_REV" > artifacts/source-revisions.txt
+          make -C kernel "${args[@]}" -j"$(nproc)" Image.samsung 2>&1 | tee artifacts/build.log
+          cp output/arch/arm64/boot/{Image,Image.samsung,dt.img} artifacts/
+          (cd artifacts && sha256sum Image Image.samsung dt.img > SHA256SUMS)
+      - name: Upload build outputs and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crownlte-ksun-v1.1.1-experimental
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 7
